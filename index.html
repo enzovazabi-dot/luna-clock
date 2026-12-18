@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="LUNA ลงเวลา">
+  <title>LUNA Coffee - ลงเวลา</title>
+  <script>
+    // หน้าเว็บนี้อยู่นอก Apps Script จึงจำชื่อ/เครื่องในมือถือได้ถาวร (Safari ไม่ลบเหมือนตอนอยู่ใน iframe ของ Google)
+    // ตัวแปลง google.script.run -> fetch ไปที่ doPost ของ Apps Script
+    window.LUNA_STANDALONE = true;
+    var LUNA_API_URL = "https://script.google.com/macros/s/AKfycbxUNEylLHE07CVcHccVGXhNCRCvCflB-IL17eod8lAW0cyJrqT8-ALLajqvCxeyBnhs/exec";
+    function lunaRunner() {
+      var ok = function () {}, fail = function () {};
+      var r = {
+        withSuccessHandler: function (f) { ok = f; return r; },
+        withFailureHandler: function (f) { fail = f; return r; },
+      };
+      ['getEmployeeList', 'login', 'submitPunch', 'changePin'].forEach(function (name) {
+        r[name] = function (payload) {
+          var body = Object.assign({ action: name }, payload || {});
+          fetch(LUNA_API_URL, { method: 'POST', body: JSON.stringify(body) })
+            .then(function (res) { if (!res.ok) throw new Error('HTTP ' + res.status); return res.json(); })
+            .then(function (data) { ok(data); })
+            .catch(function (err) { fail(err); });
+        };
+      });
+      return r;
+    }
+    window.google = { script: { get run() { return lunaRunner(); } } };
+  </script>
+  <style>
+    * { box-sizing: border-box; font-family: -apple-system, 'Segoe UI', Roboto, 'Sarabun', sans-serif; }
+    body { margin: 0; background: #f4f1ec; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 16px; }
+    .card { background: #fff; border-radius: 16px; max-width: 380px; width: 100%; padding: 24px 20px; box-shadow: 0 4px 20px rgba(0,0,0,0.08); }
+    h1 { font-size: 20px; margin: 0 0 4px; color: #3b2f2f; }
+    .sub { font-size: 13px; color: #8a7f74; margin-bottom: 18px; }
+    label { display: block; font-size: 13px; color: #5c5048; margin: 14px 0 6px; font-weight: 600; }
+    select, input { width: 100%; padding: 12px; border-radius: 10px; border: 1px solid #ddd5c8; font-size: 15px; background: #faf8f4; }
+    .btn-row { display: flex; gap: 10px; margin-top: 20px; }
+    button { flex: 1; padding: 14px; border-radius: 10px; border: none; font-size: 15px; font-weight: 700; cursor: pointer; }
+    .btn-in { background: #4a7c59; color: #fff; }
+    .btn-out { background: #b5533c; color: #fff; }
+    button:disabled { opacity: 0.5; }
+    .status { margin-top: 14px; padding: 12px; border-radius: 10px; font-size: 13px; display: none; white-space: pre-line; }
+    .status.ok { background: #e7f3e8; color: #2d5a35; display: block; }
+    .status.err { background: #fbe9e7; color: #8a3324; display: block; }
+    .status.info { background: #eef2f6; color: #3a4a5a; display: block; }
+    .preview { margin-top: 10px; width: 100%; border-radius: 10px; display: none; max-height: 180px; object-fit: cover; }
+    .photo-label { display: flex; align-items: center; justify-content: center; border: 2px dashed #ddd5c8; border-radius: 10px; padding: 18px; font-size: 13px; color: #8a7f74; cursor: pointer; margin-top: 6px; }
+    .whoami { background: #f4f1ec; border-radius: 10px; padding: 12px 14px; margin-top: 6px; }
+    .whoami .name { font-size: 16px; font-weight: 700; color: #3b2f2f; }
+    .whoami .meta { font-size: 12px; color: #8a7f74; margin-top: 2px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>LUNA Coffee</h1>
+    <div class="sub">ระบบลงเวลาเข้า-ออกงาน</div>
+
+    <!-- ขั้นที่ 1: เลือกชื่อตัวเอง + PIN (มือถือจะจำชื่อที่เลือกไว้ ไม่จำ PIN) -->
+    <div id="loginBox">
+      <label for="empCode">ชื่อพนักงาน</label>
+      <select id="empCode"><option value="">กำลังโหลดรายชื่อ...</option></select>
+
+      <label for="loginPin">PIN (4 หลัก)</label>
+      <input type="password" id="loginPin" inputmode="numeric" maxlength="4" autocomplete="current-password" placeholder="••••">
+
+      <div class="btn-row">
+        <button id="btnLogin" style="background:#5c5048; color:#fff;">เข้าสู่ระบบ</button>
+      </div>
+      <div class="status" id="loginStatus"></div>
+    </div>
+
+    <!-- ขั้นที่ 2: ลงเวลา (แสดงหลังยืนยันตัวตนผ่าน) -->
+    <div id="mainBox" style="display:none;">
+    <label>พนักงาน</label>
+    <div class="whoami">
+      <div class="name" id="whoName"></div>
+      <div class="meta"><span id="whoCode"></span> · <a href="#" id="btnLogout" style="color:#8a7f74;">ไม่ใช่ฉัน / ออกจากระบบ</a></div>
+    </div>
+
+    <label>สถานะปัจจุบัน</label>
+    <div class="whoami" id="statusBox">
+      <div class="name" id="statusName"></div>
+      <div class="meta" id="statusMeta"></div>
+    </div>
+
+    <label>สาขา</label>
+    <div class="whoami" id="branchBox">
+      <div class="name" id="branchName">กำลังตรวจสอบตำแหน่ง...</div>
+      <div class="meta" id="branchMeta">ระบบจะเลือกสาขาให้อัตโนมัติจาก GPS</div>
+    </div>
+
+    <div class="btn-row">
+      <button class="btn-in" id="btnIn" disabled>เข้างาน</button>
+      <button class="btn-out" id="btnOut" disabled>ออกงาน</button>
+    </div>
+
+    <div class="status" id="status"></div>
+
+    <div id="confirmBox" style="display:none; margin-top:14px; padding:14px; border-radius:10px; background:#fff7e6; border:1px solid #f0c36d;">
+      <div id="confirmMsg" style="font-size:14px; color:#6b4f12; margin-bottom:12px; white-space:pre-line;"></div>
+      <div class="btn-row" style="margin-top:0;">
+        <button id="btnConfirmYes" style="background:#b5533c; color:#fff;">ใช่ ออกงานเลย</button>
+        <button id="btnConfirmNo" style="background:#ddd5c8; color:#3b2f2f;">ยกเลิก</button>
+      </div>
+    </div>
+
+    <div style="margin-top:14px; text-align:center;">
+      <a href="#" id="togglePinChange" style="font-size:12px; color:#8a7f74; text-decoration:underline;">เปลี่ยน PIN</a>
+    </div>
+
+    <div id="pinChangeBox" style="display:none; margin-top:10px; border-top:1px solid #ddd5c8; padding-top:14px;">
+      <label for="currentPin">PIN เดิม</label>
+      <input type="password" id="currentPin" inputmode="numeric" maxlength="4" placeholder="••••">
+
+      <label for="newPin">PIN ใหม่ (4 หลัก)</label>
+      <input type="password" id="newPin" inputmode="numeric" maxlength="4" placeholder="••••">
+
+      <label for="confirmPin">ยืนยัน PIN ใหม่</label>
+      <input type="password" id="confirmPin" inputmode="numeric" maxlength="4" placeholder="••••">
+
+      <div class="btn-row">
+        <button id="btnChangePin" style="background:#5c5048; color:#fff;">บันทึก PIN ใหม่</button>
+        <button id="btnCancelPinChange" style="background:#ddd5c8; color:#3b2f2f;">ยกเลิก</button>
+      </div>
+    </div>
+    </div>
+  </div>
+
+  <script>
+    var btnInEl = document.getElementById('btnIn');
+    if (btnInEl) {
+      var BRANCHES = {"sathuprasit":{"key":"sathuprasit","name":"สาธุประดิษฐ์","lat":13.704,"lng":100.530056,"radiusMeters":50},"sathorn":{"key":"sathorn","name":"สาทร","lat":13.720222,"lng":100.530781,"radiusMeters":50}};
+      var detectedBranchKey = null;
+      // nextAction บอกว่าพนักงานควรกดปุ่มไหนต่อไป ตั้งค่าจากสถานะล่าสุดหลังยืนยันตัวตน
+      var nextAction = 'in';
+      // ข้อมูลพนักงานที่ยืนยันตัวตนแล้ว (PIN เก็บไว้ในหน่วยความจำของหน้านี้เท่านั้น ไม่บันทึกลงเครื่อง)
+      var session = null; // { code, pin, nickname }
+      var CODE_STORAGE_KEY = 'luna_employee_code';
+      var DEVICE_STORAGE_KEY = 'luna_device_id';
+
+      // รหัสเครื่องสุ่มประจำมือถือ ใช้ตรวจว่ามีการลงเวลาแทนกันหรือไม่ (ไม่ใช่ข้อมูลส่วนตัว)
+      function getDeviceId() {
+        try {
+          var id = localStorage.getItem(DEVICE_STORAGE_KEY);
+          if (!id) {
+            id = 'd-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 10);
+            localStorage.setItem(DEVICE_STORAGE_KEY, id);
+          }
+          return id;
+        } catch (e) { return ''; }
+      }
+
+      function renderLastPunchStatus(st) {
+        var statusName = document.getElementById('statusName');
+        var statusMeta = document.getElementById('statusMeta');
+        if (!st) {
+          nextAction = 'in';
+          statusName.textContent = '⚪ ยังไม่เคยลงเวลาในระบบ';
+          statusMeta.textContent = '';
+          return;
+        }
+        var timeText = new Date(st.timestamp).toLocaleString('th-TH');
+        if (st.forgotOut) {
+          // เข้างานค้างไว้นานเกินกำหนด ถือว่าลืมกดออกงาน ให้เริ่มกะใหม่ได้
+          nextAction = 'in';
+          statusName.textContent = '⚠️ ไม่ได้กดออกงานของกะก่อน';
+          statusMeta.textContent = 'เข้างานเมื่อ ' + timeText + ' — กด "เข้างาน" สำหรับกะนี้ได้เลย และแจ้งเวลาออกงานของกะนั้นให้เจ้าของร้าน';
+          return;
+        }
+        updateStatusDisplay(st.action, st.timestamp);
+      }
+
+      function haversineMeters(lat1, lng1, lat2, lng2) {
+        var R = 6371000;
+        var toRad = function(d) { return d * Math.PI / 180; };
+        var dLat = toRad(lat2 - lat1), dLng = toRad(lng2 - lng1);
+        var a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+                Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+        return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      }
+
+      function detectBranch(coords) {
+        if (!coords) return null;
+        var best = null;
+        for (var key in BRANCHES) {
+          var b = BRANCHES[key];
+          var dist = haversineMeters(b.lat, b.lng, coords.latitude, coords.longitude);
+          var accBuffer = (coords.accuracy > 0) ? Math.min(coords.accuracy, 30) : 0;
+          var within = (dist - accBuffer) <= b.radiusMeters;
+          if (within && (!best || dist < best.dist)) {
+            best = { key: key, name: b.name, dist: dist };
+          }
+        }
+        return best;
+      }
+
+      function getLocation() {
+        return new Promise(function(resolve) {
+          if (!navigator.geolocation) { resolve(null); return; }
+          navigator.geolocation.getCurrentPosition(
+            function(pos) { resolve(pos.coords); },
+            function() { resolve(null); },
+            { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+          );
+        });
+      }
+
+      function showStatus(type, msg) {
+        var el = document.getElementById('status');
+        el.className = 'status ' + type;
+        el.textContent = msg;
+      }
+
+      function setButtonsEnabled(enabled) {
+        if (!enabled || !session || !detectedBranchKey) {
+          document.getElementById('btnIn').disabled = true;
+          document.getElementById('btnOut').disabled = true;
+          return;
+        }
+        // เปิดให้กดได้เฉพาะปุ่มที่ตรงกับสถานะปัจจุบัน กันพนักงานกดซ้ำหรือกดผิดขั้นตอน
+        document.getElementById('btnIn').disabled = (nextAction !== 'in');
+        document.getElementById('btnOut').disabled = (nextAction !== 'out');
+      }
+
+      function updateStatusDisplay(action, isoTime) {
+        nextAction = (action === 'เข้างาน' || action === 'in') ? 'out' : 'in';
+        var statusName = document.getElementById('statusName');
+        var statusMeta = document.getElementById('statusMeta');
+        if (!statusName || !statusMeta) return;
+        var actionText = (action === 'in') ? 'เข้างาน' : (action === 'out') ? 'ออกงาน' : action;
+        statusName.textContent = (actionText === 'เข้างาน') ? '🟢 กำลังปฏิบัติงาน' : '🔴 ไม่ได้ปฏิบัติงาน';
+        var timeText = isoTime ? new Date(isoTime).toLocaleString('th-TH') : '';
+        statusMeta.textContent = actionText + 'ล่าสุดเมื่อ ' + timeText;
+      }
+
+      // กล่องยืนยันในหน้าเว็บเอง (ไม่ใช้ window.confirm ของเบราว์เซอร์ เพราะ in-app browser บางตัว เช่น LINE/Messenger
+      // อาจบล็อกหรือไม่แสดงป๊อปอัปแบบนั้น ทำให้หน้าดูเหมือนค้าง)
+      var confirmYesHandler = null;
+      var confirmNoHandler = null;
+
+      function showConfirm(message, onYes, onNo) {
+        document.getElementById('status').className = 'status'; // ซ่อนข้อความ "กำลังบันทึกข้อมูล..." เดิม กันซ้อนกับกล่องยืนยัน
+        document.getElementById('confirmMsg').textContent = message;
+        var box = document.getElementById('confirmBox');
+        box.style.display = 'block';
+        confirmYesHandler = onYes;
+        confirmNoHandler = onNo;
+        // เลื่อนจอไปหากล่องยืนยันให้เห็นทันที กันความรู้สึกว่าหน้าค้าง (ต้องเลื่อนเองถึงจะเห็น)
+        if (box.scrollIntoView) {
+          box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }
+
+      function hideConfirm() {
+        document.getElementById('confirmBox').style.display = 'none';
+        confirmYesHandler = null;
+        confirmNoHandler = null;
+      }
+
+      function renderBranchStatus(coords) {
+        var nameEl = document.getElementById('branchName');
+        var metaEl = document.getElementById('branchMeta');
+
+        if (!coords) {
+          detectedBranchKey = null;
+          nameEl.textContent = '⚠️ ไม่สามารถระบุตำแหน่งได้';
+          metaEl.textContent = 'กรุณาเปิดสิทธิ์ตำแหน่ง (Location) ของเบราว์เซอร์ แล้วรีเฟรชหน้านี้ใหม่';
+          setButtonsEnabled(false);
+          return;
+        }
+
+        var detected = detectBranch(coords);
+        if (!detected) {
+          detectedBranchKey = null;
+          nameEl.textContent = '❌ ไม่อยู่ในระยะของสาขาใดเลย';
+          metaEl.textContent = 'กรุณาเข้าไปใกล้สาขามากขึ้น แล้วลองใหม่';
+          setButtonsEnabled(false);
+          return;
+        }
+
+        detectedBranchKey = detected.key;
+        nameEl.textContent = detected.name;
+        metaEl.textContent = 'ตรวจพบอัตโนมัติจากตำแหน่งของคุณ (~' + Math.round(detected.dist) + ' เมตรจากสาขา)';
+        setButtonsEnabled(true);
+      }
+
+      function initLocation() {
+        setButtonsEnabled(false);
+        getLocation().then(renderBranchStatus);
+      }
+
+      function doSubmit(action, pin, confirmed, cachedCoords) {
+        // ถ้ามีพิกัดจากรอบก่อนแล้ว (ตอนกดยืนยันซ้ำ) ใช้พิกัดเดิมเลย ไม่ต้องขอ GPS ใหม่ จะได้ไม่ช้า/ไม่ขอสิทธิ์ซ้ำ
+        var locationPromise = cachedCoords ? Promise.resolve(cachedCoords) : getLocation();
+        locationPromise.then(function(coords) {
+          var detected = detectBranch(coords);
+          var branchKey = detected ? detected.key : detectedBranchKey;
+
+          showStatus('info', 'กำลังบันทึกข้อมูล...');
+          var payload = {
+            code: session.code,
+            pin: pin,
+            deviceId: (window.LUNA_STANDALONE ? getDeviceId() : ''),
+            branchKey: branchKey,
+            action: action,
+            lat: coords ? coords.latitude : null,
+            lng: coords ? coords.longitude : null,
+            accuracy: coords ? coords.accuracy : null,
+            confirmed: !!confirmed,
+          };
+          google.script.run.withSuccessHandler(function(res) {
+            if (res.needsConfirm) {
+              showConfirm(res.message, function() {
+                doSubmit(action, pin, true, coords);
+              }, function() {
+                setButtonsEnabled(true);
+                showStatus('info', 'ยกเลิกการลงเวลาแล้ว');
+              });
+              return;
+            }
+            if (!res.success) {
+              setButtonsEnabled(true);
+              showStatus('err', '❌ ' + res.message);
+              return;
+            }
+            updateStatusDisplay(res.action, res.time);
+            setButtonsEnabled(true);
+            var lines = [
+              '✅ บันทึก' + (action === 'out' ? 'ออกงาน' : 'เข้างาน') + 'สำเร็จ: ' + res.nickname,
+              'เวลา: ' + new Date(res.time).toLocaleString('th-TH'),
+            ];
+            if (res.distanceMeters !== null) {
+              lines.push('ระยะจากร้าน: ~' + res.distanceMeters + ' เมตร (' + (res.withinRadius ? 'อยู่ในระยะ' : 'นอกระยะ - เจ้าของร้านจะเห็นรายการนี้') + ')');
+            } else {
+              lines.push('ไม่สามารถระบุตำแหน่งได้ (กรุณาเปิด GPS)');
+            }
+            if (res.deviceWarning) {
+              lines.push('⚠️ ระบบตรวจพบว่าไม่ใช่มือถือประจำของคุณ เจ้าของร้านจะเห็นรายการนี้ (ถ้าเปลี่ยนมือถือ แจ้งเจ้าของร้าน)');
+            }
+            if (res.forgotOut) {
+              lines.push('⚠️ กะก่อนหน้าไม่ได้กดออกงาน ระบบบันทึกแจ้งเจ้าของร้านแล้ว กรุณาแจ้งเวลาออกงานจริงของกะนั้น');
+            }
+            showStatus(res.withinRadius === false || res.forgotOut || res.deviceWarning ? 'err' : 'ok', lines.join('\n'));
+          }).withFailureHandler(function(err) {
+            setButtonsEnabled(true);
+            showStatus('err', 'ส่งข้อมูลไม่สำเร็จ: ' + err.message);
+          }).submitPunch(payload);
+        });
+      }
+
+      function submit(action) {
+        if (!session) { showStatus('err', 'กรุณาเข้าสู่ระบบก่อน'); return; }
+        var pin = session.pin;
+
+        if (!detectedBranchKey) { showStatus('err', 'ยังไม่พบสาขาจากตำแหน่งของคุณ กรุณารอสักครู่หรือกดรีเฟรชหน้านี้'); return; }
+
+        setButtonsEnabled(false);
+        showStatus('info', 'กำลังระบุตำแหน่ง...');
+        doSubmit(action, pin, false);
+      }
+
+      document.getElementById('btnIn').addEventListener('click', function() { submit('in'); });
+      document.getElementById('btnOut').addEventListener('click', function() { submit('out'); });
+
+      document.getElementById('btnConfirmYes').addEventListener('click', function() {
+        var cb = confirmYesHandler;
+        hideConfirm();
+        if (cb) cb();
+      });
+      document.getElementById('btnConfirmNo').addEventListener('click', function() {
+        var cb = confirmNoHandler;
+        hideConfirm();
+        if (cb) cb();
+      });
+
+      var toggleLink = document.getElementById('togglePinChange');
+      if (toggleLink) {
+        toggleLink.addEventListener('click', function(e) {
+          e.preventDefault();
+          var box = document.getElementById('pinChangeBox');
+          box.style.display = (box.style.display === 'none' || !box.style.display) ? 'block' : 'none';
+        });
+
+        document.getElementById('btnCancelPinChange').addEventListener('click', function() {
+          document.getElementById('pinChangeBox').style.display = 'none';
+          document.getElementById('currentPin').value = '';
+          document.getElementById('newPin').value = '';
+          document.getElementById('confirmPin').value = '';
+        });
+
+        document.getElementById('btnChangePin').addEventListener('click', function() {
+          var currentPin = document.getElementById('currentPin').value;
+          var newPin = document.getElementById('newPin').value;
+          var confirmPin = document.getElementById('confirmPin').value;
+
+          if (!currentPin || currentPin.length !== 4) { showStatus('err', 'กรุณากรอก PIN เดิมให้ครบ 4 หลัก'); return; }
+          if (!newPin || newPin.length !== 4) { showStatus('err', 'กรุณากรอก PIN ใหม่ให้ครบ 4 หลัก'); return; }
+          if (newPin !== confirmPin) { showStatus('err', 'PIN ใหม่ที่กรอกทั้ง 2 ช่องไม่ตรงกัน'); return; }
+
+          var btn = document.getElementById('btnChangePin');
+          btn.disabled = true;
+          showStatus('info', 'กำลังเปลี่ยน PIN...');
+
+          google.script.run.withSuccessHandler(function(res) {
+            btn.disabled = false;
+            if (!res.success) {
+              showStatus('err', '❌ ' + res.message);
+              return;
+            }
+            showStatus('ok', '✅ ' + res.message);
+            document.getElementById('pinChangeBox').style.display = 'none';
+            document.getElementById('currentPin').value = '';
+            document.getElementById('newPin').value = '';
+            document.getElementById('confirmPin').value = '';
+            session.pin = newPin;
+          }).withFailureHandler(function(err) {
+            btn.disabled = false;
+            showStatus('err', 'เปลี่ยน PIN ไม่สำเร็จ: ' + err.message);
+          }).changePin({ code: session.code, currentPin: currentPin, newPin: newPin });
+        });
+      }
+
+      // ---------- เข้าสู่ระบบ ----------
+      function showLoginStatus(type, msg) {
+        var el = document.getElementById('loginStatus');
+        el.className = 'status ' + type;
+        el.textContent = msg;
+      }
+
+      var codeInput = document.getElementById('empCode');
+      function loadEmployeeList() {
+        google.script.run.withSuccessHandler(function(list) {
+          var saved = '';
+          try { saved = localStorage.getItem(CODE_STORAGE_KEY) || ''; } catch (e) {}
+          codeInput.innerHTML = '';
+          var ph = document.createElement('option');
+          ph.value = ''; ph.textContent = '— เลือกชื่อของคุณ —';
+          codeInput.appendChild(ph);
+          list.forEach(function(emp) {
+            var o = document.createElement('option');
+            o.value = emp.code;
+            o.textContent = emp.nickname + ' (' + emp.position + ')';
+            codeInput.appendChild(o);
+          });
+          codeInput.value = saved;
+          if (codeInput.value !== saved) codeInput.value = '';
+          if (codeInput.value) document.getElementById('loginPin').focus();
+        }).withFailureHandler(function(err) {
+          showLoginStatus('err', 'โหลดรายชื่อไม่สำเร็จ กรุณารีเฟรชหน้านี้: ' + err.message);
+        }).getEmployeeList();
+      }
+      loadEmployeeList();
+      getDeviceId();
+
+      function doLogin() {
+        var code = codeInput.value;
+        var pin = document.getElementById('loginPin').value;
+        if (!code) { showLoginStatus('err', 'กรุณาเลือกชื่อของคุณ'); return; }
+        if (!pin || pin.length !== 4) { showLoginStatus('err', 'กรุณากรอก PIN 4 หลัก'); return; }
+        var btn = document.getElementById('btnLogin');
+        btn.disabled = true;
+        showLoginStatus('info', 'กำลังตรวจสอบ...');
+        google.script.run.withSuccessHandler(function(res) {
+          btn.disabled = false;
+          if (!res.success) { showLoginStatus('err', '❌ ' + res.message); return; }
+          session = { code: res.employee.code, pin: pin, nickname: res.employee.nickname };
+          try { localStorage.setItem(CODE_STORAGE_KEY, res.employee.code); } catch (e) {}
+          document.getElementById('loginPin').value = '';
+          document.getElementById('whoName').textContent = res.employee.nickname + ' (' + res.employee.position + ')';
+          document.getElementById('whoCode').textContent = res.employee.code;
+          renderLastPunchStatus(res.lastPunchStatus);
+          document.getElementById('loginBox').style.display = 'none';
+          document.getElementById('mainBox').style.display = 'block';
+          setButtonsEnabled(true);
+        }).withFailureHandler(function(err) {
+          btn.disabled = false;
+          showLoginStatus('err', 'เชื่อมต่อไม่สำเร็จ: ' + err.message);
+        }).login({ code: code, pin: pin });
+      }
+
+      document.getElementById('btnLogin').addEventListener('click', doLogin);
+      document.getElementById('loginPin').addEventListener('keydown', function(e) { if (e.key === 'Enter') doLogin(); });
+      document.getElementById('btnLogout').addEventListener('click', function(e) {
+        e.preventDefault();
+        try { localStorage.removeItem(CODE_STORAGE_KEY); } catch (err) {}
+        session = null;
+        codeInput.value = '';
+        document.getElementById('mainBox').style.display = 'none';
+        document.getElementById('loginBox').style.display = 'block';
+        document.getElementById('status').className = 'status';
+        showLoginStatus('info', 'ออกจากระบบแล้ว');
+        codeInput.focus();
+      });
+
+      initLocation();
+    }
+  </script>
+</body>
+</html>
